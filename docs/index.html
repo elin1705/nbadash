@@ -136,6 +136,16 @@ svg text{font-family:Inter,system-ui,sans-serif}
 #tip{position:fixed;pointer-events:none;z-index:50;background:var(--text);color:var(--surface);padding:7px 9px;border-radius:8px;font-size:12px;line-height:1.4;opacity:0;transition:opacity .08s;max-width:240px}
 #tip b{font-weight:600}
 .note{font-size:12px;color:var(--muted);margin-top:8px}
+/* highlights */
+.spots{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px 24px}
+.spots h3,.reads h3{font-size:13px;margin:0 0 4px;font-weight:600}
+.spot{display:grid;grid-template-columns:1fr auto;gap:2px 12px;padding:9px 6px;border-bottom:1px solid var(--line);color:inherit;cursor:pointer}
+.spot:hover{background:var(--surface-2)}
+.spot .who{font-weight:600} .spot .why{grid-column:1/-1;font-size:12.5px;color:var(--text-2)}
+.spot .chip{min-width:92px;font-size:12px}
+.reads{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:14px 24px;margin-top:14px}
+.reads ul{margin:0;padding:0;list-style:none} .reads li{padding:5px 0;border-bottom:1px solid var(--line);font-size:13px}
+.reads li.ctx{color:var(--text-2)} .reads .tag{margin-left:4px}
 @media (max-width:640px){.phead .nm{font-size:22px} .bar{gap:8px} .updated{display:none}
   .bar{flex-wrap:nowrap} .brand{flex:none} nav{flex:1;min-width:0} .spacer{display:none}
   .calc thead{display:none} .calc table,.calc tbody{display:block}
@@ -166,7 +176,7 @@ svg text{font-family:Inter,system-ui,sans-serif}
 <main id="app"><div class="empty">Loading data…</div></main>
 <div id="tip"></div>
 
-<script>/* always load the newest model, never a cached copy */document.write('<script src="model.js?v='+Date.now()+'"><\/script>')</script>
+<script>/* always load the newest model, never a cached copy */document.write('<script src="model.js?v='+Date.now()+'"><\/script><script src="insights.js?v='+Date.now()+'"><\/script>')</script>
 <script>
 // ------------------------------------------------------------------ state
 const S = { players:[], teams:[], logs:null, sched:[], matchups:null, meta:null,
@@ -206,9 +216,9 @@ async function getJSON(name){
   try{const r=await fetch('data/'+name+'?v='+Date.now()); if(!r.ok) return null; return await r.json()}catch(e){return null}
 }
 async function load(){
-  const [meta,players,teams,logs,sched,matchups,inj,calib,oppBt]=await Promise.all(
-    ['meta.json','players.json','teams.json','gamelogs.json','schedule.json','matchups.json','injuries.json','calibration.json','opp_backtest.json'].map(getJSON));
-  S.oppBt=oppBt;
+  const [meta,players,teams,logs,sched,matchups,inj,calib,oppBt,hlBt]=await Promise.all(
+    ['meta.json','players.json','teams.json','gamelogs.json','schedule.json','matchups.json','injuries.json','calibration.json','opp_backtest.json','highlight_backtest.json'].map(getJSON));
+  S.oppBt=oppBt; S.hlBt=hlBt;
   S.meta=meta; S.players=players||[]; S.teams=teams||[]; S.logs=logs; S.sched=sched||[]; S.matchups=matchups; S.calib=calib;
   setInjuries(inj?.list||[], inj?.updated, 'saved');
   loadLiveInjuries();
@@ -360,8 +370,82 @@ function noData(){
   <p>The first data refresh hasn't finished. Once the <b>Update NBA data</b> workflow runs on GitHub, refresh this page.</p></div>`;
 }
 function errBanner(){
-  const e=S.meta?.errors; if(!e||!e.length) return '';
-  return `<div class="err"><b>Some data couldn't be refreshed:</b> ${e.map(x=>esc(x.section)).join(', ')}. Everything else is current.</div>`;
+  const e=S.meta?.errors;
+  const days=S.meta?.updated?Math.floor((Date.now()-new Date(S.meta.updated))/864e5):0;
+  const stale=days>=2?`<div class="err"><b>These stats are ${days} days old.</b> Run the updater before trusting any highlight or price on this site.</div>`:'';
+  if(!e||!e.length) return stale;
+  return stale+`<div class="err"><b>Some data couldn't be refreshed:</b> ${e.map(x=>esc(x.section)).join(', ')}. Everything else is current.</div>`;
+}
+
+// ------------------------------------------------------------------ HIGHLIGHTS (logic lives in insights.js)
+function gameRisks(p,g){
+  const out=[]; if(isRisky(p.id)) out.push(`Listed ${injOf(p.id).status}: check he's playing, and for a minutes limit`);
+  if(!g) return out;
+  const a=S.teamById[p.teamId]?.adv?.NET_RATING, b=S.teamById[oppOf(g,p.teamId)]?.adv?.NET_RATING;
+  if(a!=null&&b!=null&&Math.abs(a-b)>=8) out.push(`Blowout risk: ${a>b?'his team is':'the opponent is'} much stronger, so starters may sit late`);
+  if(isB2B(g,p.teamId)) out.push('Second night of a back-to-back');
+  const m=gameRows(p.id).slice(0,10).map(x=>x.min);
+  if(m.length>=5){const av=m.reduce((x,y)=>x+y,0)/m.length, sd=Math.sqrt(m.reduce((x,y)=>x+(y-av)**2,0)/m.length); if(sd>6) out.push(`Minutes swing a lot (about ±${sd.toFixed(0)} a game)`)}
+  return out;
+}
+function guardsFor(p,oppT){
+  const M=S.matchups; if(!M||!oppT) return {};
+  const c=Object.fromEntries(M.cols.map((k,i)=>[k,i])), opp=new Set(S.players.filter(x=>x.teamId===oppT.id&&!isOut(x.id)).map(x=>x.id)), by={}; let P=0,N=0;
+  [...M.current,...M.previous].forEach(r=>{if(r[c.off]!==p.id) return; P+=r[c.pts]||0; N+=r[c.poss]||0;
+    if(opp.has(r[c.def])){const d=by[r[c.def]]=by[r[c.def]]||{name:r[c.defName],poss:0,pts:0}; d.poss+=r[c.poss]; d.pts+=r[c.pts]||0}});
+  return {guards:Object.values(by).sort((a,b)=>b.poss-a.poss),guardAvg:N>=200?P/N*100:null};
+}
+function readFor(p,oppT,mates,full,g){
+  const games=allGames(p.id);
+  return Insights.read({p,games,opp:oppT,teams:S.teams,mates,oppFactorFor:st=>oppFactorFor(p,oppT,st,games).factor,risks:gameRisks(p,g),...(full?guardsFor(p,oppT):{})});
+}
+const statName=s=>s==='FG3M'?'3PM':s;
+const liftTxt=x=>`${x>0?'+':'−'}${Math.abs(x*100).toFixed(0)}%`;
+function liftChip(s,withStat=true){
+  const g=Insights.GOOD, cls=s.lift>=g?'soft':s.lift<=-g?'tough':'mid', ic=s.lift>=g?'▲':s.lift<=-g?'▼':'';
+  return `<span class="chip ${cls}">${ic} ${withStat?statName(s.stat)+' ':''}${liftTxt(s.lift)}</span>`;
+}
+S.spotCache={};
+function spotRows(games){
+  const key=[games.map(g=>g.id),todayMin,S.injSource,Object.keys(S.inj||{}).length].join('|');
+  if(S.spotCache[key]) return S.spotCache[key];
+  const good=[],bad=[];
+  games.forEach(g=>[g.away,g.home].forEach(tid=>{
+    const oppT=S.teamById[oppOf(g,tid)]; if(!oppT) return;
+    S.players.filter(p=>p.teamId===tid&&(p.season?.MIN||0)>=todayMin&&!isOut(p.id)).forEach(p=>{
+      const r=readFor(p,oppT,matesOutFor(p),false,g);
+      const c=Object.values(r.spots).filter(x=>x.normal>=Insights.FLOOR[x.stat]).sort((a,b)=>b.lift-a.lift); if(!c.length) return;
+      const row=x=>({p,oppT,home:g.home===tid,spot:x,risks:r.watch});
+      if(c[0].lift>=Insights.GOOD) good.push(row(c[0]));
+      const w=c[c.length-1]; if(w.lift<=-Insights.GOOD) bad.push(row(w));
+    });
+  }));
+  good.sort((a,b)=>b.spot.lift-a.spot.lift); bad.sort((a,b)=>a.spot.lift-b.spot.lift);
+  return S.spotCache[key]={good,bad};
+}
+let spotsAll=false;
+function spotsCard(games){
+  const {good,bad}=spotRows(games), N=spotsAll?999:6;
+  const item=r=>`<div class="spot" data-href="#/player/${r.p.id}/${r.oppT.abbr}" data-spot="${r.spot.stat}">
+    <span><span class="who">${esc(r.p.name)}</span> ${injBadge(r.p.id)} <span class="muted">${esc(r.p.team)} ${r.home?'vs':'@'} ${esc(r.oppT.abbr)}</span></span>${liftChip(r.spot)}
+    <span class="why">${esc(r.spot.reasons.join(' · '))}${r.risks.length?` <span class="flag w" data-tip="${esc(r.risks.join('<br>'))}">⚠</span>`:''}</span></div>`;
+  const col=(t,rows,none)=>`<div><h3>${t} <span class="muted" style="font-weight:400">${rows.length}</span></h3>${rows.slice(0,N).map(item).join('')||`<p class="note">${none}</p>`}</div>`;
+  const b=S.hlBt?.all;
+  return `<div class="card" style="margin-bottom:14px"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Matchup highlights</h2>${good.length>6||bad.length>6?`<button class="pill" id="spotsAll">${spotsAll?'Show top 6':'Show all'}</button>`:''}</div>
+    <div class="spots">${col('<span class="up">▲ Good spots</span>',good,'No clear good spots in these games.')}${col('<span class="down">▼ Tough spots</span>',bad,'No clear tough spots in these games.')}</div>
+    <p class="note">% = expected change from his season average, from the opponent's defence, minutes trend and teammates out. Tap a player for the full read. ${b?`On past games, players flagged +12% or more beat their average ${pct(b.good2.beat,0)} of the time, against ${pct(b.neutral.beat,0)} with no flag and ${pct(b.tough2.beat,0)} at −12% or worse. `:''}Bookies price this in too, so check the odds before betting.</p></div>`;
+}
+function readCard(p,oppT){
+  if(!oppT) return '';
+  const ng=nextGameFor(p.teamId)||S.sched.find(g=>[g.home,g.away].includes(p.teamId)&&[g.home,g.away].includes(oppT.id));
+  const g=ng&&oppOf(ng,p.teamId)===oppT.id?ng:null;
+  const r=readFor(p,oppT,matesOutFor(p,getMateSel(p)),true,g);
+  const all=Object.values(r.spots), big=all.filter(x=>x.normal>=Insights.FLOOR[x.stat]), sp=big.length?big:all; if(!sp.length) return `<div class="card" style="margin-bottom:14px"><h2>Matchup read vs ${esc(oppT.abbr)}</h2><p class="note">Needs at least 5 games this season.</p></div>`;
+  const li=x=>`<li class="${x.scored?'':'ctx'}">${esc(x.text)}${x.scored?'':' <span class="tag">context</span>'}</li>`;
+  const col=(t,a,none)=>`<div><h3>${t}</h3><ul>${a.map(li).join('')||`<li class="ctx">${none}</li>`}</ul></div>`;
+  return `<div class="card" style="margin-bottom:14px"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Matchup read vs ${esc(oppT.abbr)}</h2><div class="row" style="gap:6px">${sp.map(x=>liftChip(x)).join('')}</div></div>
+    <div class="reads">${col('<span class="up">▲ In his favour</span>',r.good,'Nothing stands out.')}${col('<span class="down">▼ Against him</span>',r.bad,'Nothing stands out.')}${r.watch.length?`<div><h3>⚠ Watch</h3><ul>${r.watch.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`:''}</div>
+    <p class="note">% = expected change from his season average. Lines tagged "context" are small samples or overlap with the defence numbers, so they don't move the %.</p></div>`;
 }
 
 // ------------------------------------------------------------------ TODAY
@@ -395,6 +479,7 @@ function viewToday(dateArg){
   else if(todaySort.d===-1) rowsArr.sort((a,b)=>(f(b)??-1e9)-(f(a)??-1e9));
   else rowsArr.sort((a,b)=>(f(a)??1e9)-(f(b)??1e9));
 
+  html+=spotsCard(activeGames);
   const st=todayStat;
   const oppLabel = st==='REB'?'Reb chances':st==='AST'?'Potential ast':st==='FG3M'?'3PA':'FGA';
   const th=(k,l,cls='')=>`<th data-sort="${k}" class="${cls} ${todaySort.k===k?'sorted':''}">${l}${todaySort.k===k?(todaySort.d===-1?' ↓':' ↑'):''}</th>`;
@@ -455,6 +540,7 @@ function viewPlayer(pid,oppArg){
     <div class="stat"><div class="k">Usage</div><div class="v">${pct(p.adv?.USG_PCT,0)}</div><div class="d muted">TS ${pct(p.adv?.TS_PCT,0)}</div></div>
     <div class="stat"><div class="k">GP</div><div class="v">${s.GP??'–'}</div><div class="d muted">L10 MIN ${fmt(l10.MIN)}</div></div></div></div>`;
 
+  html+=readCard(p,oppT);
   // prop tool
   html+=propTool(p,oppT);
   // opps + zones
@@ -550,7 +636,7 @@ function pricingPanel(p,oppT,st,line,games,mates){
   if(mates.some(m=>!pr.mates.find(n=>n.name===m.name)?.n)) flags.push('No past games without some ticked teammates, so their absence isn\'t adjusted for.');
   h+=`<div style="margin-top:10px">${stakeSettings()}</div><div class="verdict">${verdict}</div>${flags.length?`<div class="note" style="color:var(--text-2)">⚠ ${flags.join(' ')}</div>`:''}`;
   // breakdown
-  const mateLines=pr.mates.filter(m=>m.n).map(m=>`<li>Without ${esc(m.name)} (${m.n} games): minutes ×${fmt(m.minFactor,2)}, ${STATS[st].label.toLowerCase()} per minute ×${fmt(m.rateFactor,2)} <span class="muted">(raw ×${fmt(m.minRatio,2)} / ×${fmt(m.rateRatio,2)}, shrunk for sample size)</span></li>`).join('');
+  const mateLines=pr.mates.filter(m=>m.n).map(m=>`<li>Without ${esc(m.name)} (${m.n} games): minutes ×${fmt(m.minFactor,2)}, ${STATS[st].label.toLowerCase()} per minute ×${fmt(m.rateFactor,2)} <span class="muted">(raw ×${fmt(m.minRatio,2)} / ×${fmt(m.rateRatio,2)}, shrunk for sample size, and for recent games he already missed)</span></li>`).join('');
   h+=`<details class="how"><summary>How this was calculated</summary><ol>
     <li>Expected minutes: <b>${fmt(pr.baseMinutes)}</b> (recent games weighted most)${pr.factors.minutes!==1?` → <b>${fmt(pr.minutes)}</b> after teammates out`:''}</li>
     <li>${STATS[st].label} per minute: <b>${fmt(pr.rate,3)}</b> over ${pr.sample} games (${pr.sampleCurrent} this season; older games fade gradually)</li>
@@ -982,6 +1068,8 @@ function bind(r){
   document.querySelectorAll('#safeT button').forEach(b=>b.onclick=()=>{safeTarget=+b.dataset.t;store.set('safeTarget',safeTarget);route()});
   document.querySelectorAll('#safeS button').forEach(b=>b.onclick=()=>{safeStat=b.dataset.s;store.set('safeStat',safeStat);route()});
   const sq=$('#safeQ'); if(sq) sq.onchange=()=>{safeHideQ=sq.checked;store.set('safeHideQ',safeHideQ);route()};
+  document.querySelectorAll('[data-spot]').forEach(el=>el.onclick=()=>{propStat=el.dataset.spot; store.set('propStat',propStat); location.hash=el.dataset.href});
+  const sa=$('#spotsAll'); if(sa) sa.onclick=()=>{spotsAll=!spotsAll; route()};
   document.querySelectorAll('[data-safe]').forEach(el=>el.onclick=()=>{const [st,l]=el.dataset.safe.split(':'); const pid=el.dataset.href.split('/')[2];
     propStat=st; store.set('propStat',st); propLines[pid+':'+st]=+l; store.set('propLines',propLines); location.hash=el.dataset.href});
   document.querySelectorAll('[data-leg]').forEach(el=>el.onchange=()=>{const i=+el.dataset.leg,k=el.dataset.k; let v=el.value;

@@ -6,6 +6,7 @@ A free, self-updating NBA dashboard for player props.
 
 ## What's in it
 - **Today**: tonight's games (Melbourne time) and a player board ranked by matchup, with defence-vs-position ranks, L5/L10 trends and opportunity stats.
+- **Matchup highlights**: Today lists the best and toughest spots with reasons, and each player page sorts what's for and against him.
 - **Players**: prop checker (enter a line and see hit rates for L5/L10/L20, season, home/away and vs the opponent), rebound and assist opportunities, shot zones vs the opponent's zone defence, defender matchups and head-to-head logs.
 - **Teams & DvP**: what every defence allows to guards, forwards and centres, plus zone defence and pace.
 
@@ -18,6 +19,7 @@ A free, self-updating NBA dashboard for player props.
 - Tests: `node --test tests/model.test.js`
 - Backtest (rewrites `docs/data/calibration.json`): `node scripts/backtest.js`
 
+- Highlights: `docs/insights.js`, tested by `node scripts/highlight_backtest.js`
 
 ## How it updates
 NBA.com blocks GitHub's servers, so the data is pulled from your own computer.

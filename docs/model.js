@@ -132,7 +132,7 @@
     minMinutes: 6,      // ignore near-DNP cameo games
     oppShrink: 30,      // DvP sample shrink (games) — tuned by walk-forward backtest
     oppCap: 0.10,       // opponent adjustment capped at ±10% (backtest: bigger swings didn't help)
-    withoutShrink: 12,  // teammate-out sample shrink (games)
+    withoutShrink: 60,  // teammate-out sample shrink (games) — tuned by scripts/highlight_backtest.js
     varInflate: 1.15,   // extra spread on top of the player's own game-to-game spread
     dudRate: 0.05,      // chance of a 'dud' game (injury exit, foul trouble, blowout benching)
     dudScale: 0.35,     // a dud game produces this share of normal output
@@ -168,14 +168,18 @@
     const minVar = weightedMean(mGames.map((g) => (g.min - minutes) ** 2), wMin);
 
     // ---- teammate-out adjustment
+    // Recent games may ALREADY be without the teammate (long-term injury). Only adjust for the share
+    // of the weighted sample he did play in, otherwise his absence is counted twice.
+    const shareWithout = (gs, ws, ids) => weightedMean(gs.map((g) => (ids.has(g.gid) ? 0 : 1)), ws);
     let minFactor = 1, rateFactor = 1;
     const mateNotes = [];
     for (const m of o.mates || []) {
       const w = withoutSplit(games.filter((g) => g.min >= o.minMinutes), m.games, stat);
       if (!w) { mateNotes.push({ name: m.name, n: 0 }); continue; }
       const k = w.n / (w.n + o.withoutShrink);
-      const mf = 1 + (w.minRatio - 1) * k;
-      const rf = 1 + (w.rateRatio - 1) * k;
+      const ids = new Set(m.games.map((g) => g.gid));
+      const mf = Math.pow(1 + (w.minRatio - 1) * k, 1 - shareWithout(mGames, wMin, ids));
+      const rf = Math.pow(1 + (w.rateRatio - 1) * k, 1 - shareWithout(usable, wRate, ids));
       minFactor *= mf; rateFactor *= rf;
       mateNotes.push({ name: m.name, n: w.n, minRatio: w.minRatio, rateRatio: w.rateRatio, minFactor: mf, rateFactor: rf });
     }
