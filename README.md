@@ -18,13 +18,13 @@ A free, self-updating NBA dashboard for player props.
 - Tests: `node --test tests/model.test.js`
 - Backtest (rewrites `docs/data/calibration.json`): `node scripts/backtest.js`
 
+
 ## How it updates
-`.github/workflows/update-data.yml` runs `scripts/fetch_data.py` twice a day (about 7am and 9pm Melbourne time), pulls stats from NBA.com, and commits the JSON into `docs/data/`. GitHub Pages serves `docs/`.
+NBA.com blocks GitHub's servers, so the data is pulled from your own computer.
+- **Automatic (Windows)**: double-click `auto-update-on.bat` once. It updates at 8:30am and 5:30pm, or when the computer is next on. `auto-update-off.bat` stops it. The last run is logged in `auto-update.log`.
+- **By hand**: double-click `update.bat` (Windows) or `update.command` (Mac).
 
-Run it by hand: **Actions → Update NBA data → Run workflow**.
-
-## If NBA.com blocks GitHub
-Run the fetch on your own computer and push the data:
+## From a terminal
 ```
 pip install -r requirements.txt
 python scripts/fetch_data.py

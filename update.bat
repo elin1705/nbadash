@@ -31,11 +31,12 @@ echo.
 echo Done! The site updates in 1-2 minutes:
 echo https://elin1705.github.io/nbadash/
 echo.
-pause
+if /i not "%~1"=="auto" pause
 exit /b 0
 
 :fail
 echo.
 echo Something went wrong - scroll up for the error, or screenshot this window.
-pause
+if /i not "%~1"=="auto" pause
+exit /b 1
 exit /b 1
