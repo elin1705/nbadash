@@ -142,7 +142,8 @@ svg text{font-family:Inter,system-ui,sans-serif}
 .spot{display:grid;grid-template-columns:1fr auto;gap:2px 12px;padding:9px 6px;border-bottom:1px solid var(--line);color:inherit;cursor:pointer}
 .spot:hover{background:var(--surface-2)}
 .spot .who{font-weight:600} .spot .why{grid-column:1/-1;font-size:12.5px;color:var(--text-2)}
-.spot .chip{min-width:92px;font-size:12px}
+.spot .chip{min-width:92px;font-size:12px} .spot .chips{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+@media (max-width:640px){.spot .chips{flex-direction:column;align-items:flex-end}}
 .reads{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:14px 24px;margin-top:14px}
 .reads ul{margin:0;padding:0;list-style:none} .reads li{padding:5px 0;border-bottom:1px solid var(--line);font-size:13px}
 .reads li.ctx{color:var(--text-2)} .reads .tag{margin-left:4px}
@@ -406,16 +407,20 @@ function liftChip(s,withStat=true){
   return `<span class="chip ${cls}">${ic} ${withStat?statName(s.stat)+' ':''}${liftTxt(s.lift)}</span>`;
 }
 S.spotCache={};
+let spotStat=store.get('spotStat','ALL');
 function spotRows(games){
-  const key=[games.map(g=>g.id),todayMin,S.injSource,Object.keys(S.inj||{}).length].join('|');
+  const key=[spotStat,games.map(g=>g.id),todayMin,S.injSource,Object.keys(S.inj||{}).length].join('|');
   if(S.spotCache[key]) return S.spotCache[key];
   const good=[],bad=[];
   games.forEach(g=>[g.away,g.home].forEach(tid=>{
     const oppT=S.teamById[oppOf(g,tid)]; if(!oppT) return;
     S.players.filter(p=>p.teamId===tid&&(p.season?.MIN||0)>=todayMin&&!isOut(p.id)).forEach(p=>{
       const r=readFor(p,oppT,matesOutFor(p),false,g);
-      const c=Object.values(r.spots).filter(x=>x.normal>=Insights.FLOOR[x.stat]).sort((a,b)=>b.lift-a.lift); if(!c.length) return;
-      const row=x=>({p,oppT,home:g.home===tid,spot:x,risks:r.watch});
+      const combo=x=>Insights.COMBOS.includes(x.stat);
+      const c=Object.values(r.spots).filter(x=>x.normal>=Insights.FLOOR[x.stat]&&(spotStat==='ALL'||(spotStat==='COMBO'?combo(x):x.stat===spotStat))).sort((a,b)=>b.lift-a.lift); if(!c.length) return;
+      // also carry his best line of the other kind (single vs combo) when it is flagged the same way
+      const row=x=>{const d=Math.sign(x.lift), also=c.filter(y=>combo(y)!==combo(x)&&y.lift*d>=Insights.GOOD).sort((a,b)=>(b.lift-a.lift)*d)[0];
+        return {p,oppT,home:g.home===tid,spot:x,also,risks:r.watch}};
       if(c[0].lift>=Insights.GOOD) good.push(row(c[0]));
       const w=c[c.length-1]; if(w.lift<=-Insights.GOOD) bad.push(row(w));
     });
@@ -427,11 +432,12 @@ let spotsAll=false;
 function spotsCard(games){
   const {good,bad}=spotRows(games), N=spotsAll?999:6;
   const item=r=>`<div class="spot" data-href="#/player/${r.p.id}/${r.oppT.abbr}" data-spot="${r.spot.stat}">
-    <span><span class="who">${esc(r.p.name)}</span> ${injBadge(r.p.id)} <span class="muted">${esc(r.p.team)} ${r.home?'vs':'@'} ${esc(r.oppT.abbr)}</span></span>${liftChip(r.spot)}
+    <span><span class="who">${esc(r.p.name)}</span> ${injBadge(r.p.id)} <span class="muted">${esc(r.p.team)} ${r.home?'vs':'@'} ${esc(r.oppT.abbr)}</span></span><span class="chips">${liftChip(r.spot)}${r.also?liftChip(r.also):''}</span>
     <span class="why">${esc(r.spot.reasons.join(' · '))}${r.risks.length?` <span class="flag w" data-tip="${esc(r.risks.join('<br>'))}">⚠</span>`:''}</span></div>`;
   const col=(t,rows,none)=>`<div><h3>${t} <span class="muted" style="font-weight:400">${rows.length}</span></h3>${rows.slice(0,N).map(item).join('')||`<p class="note">${none}</p>`}</div>`;
   const b=S.hlBt?.all;
   return `<div class="card" style="margin-bottom:14px"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Matchup highlights</h2>${good.length>6||bad.length>6?`<button class="pill" id="spotsAll">${spotsAll?'Show top 6':'Show all'}</button>`:''}</div>
+    <div class="tw" style="margin-bottom:10px"><div class="seg" id="spotSeg">${[['ALL','All'],['COMBO','Combos'],...Insights.STATS.map(x=>[x,statName(x)])].map(([k,l])=>`<button data-s="${k}" class="${k===spotStat?'on':''}">${l}</button>`).join('')}</div></div>
     <div class="spots">${col('<span class="up">▲ Good spots</span>',good,'No clear good spots in these games.')}${col('<span class="down">▼ Tough spots</span>',bad,'No clear tough spots in these games.')}</div>
     <p class="note">% = expected change from his season average, from the opponent's defence, minutes trend and teammates out. Tap a player for the full read. ${b?`On past games, players flagged +12% or more beat their average ${pct(b.good2.beat,0)} of the time, against ${pct(b.neutral.beat,0)} with no flag and ${pct(b.tough2.beat,0)} at −12% or worse. `:''}Bookies price this in too, so check the odds before betting.</p></div>`;
 }
@@ -1069,6 +1075,7 @@ function bind(r){
   document.querySelectorAll('#safeS button').forEach(b=>b.onclick=()=>{safeStat=b.dataset.s;store.set('safeStat',safeStat);route()});
   const sq=$('#safeQ'); if(sq) sq.onchange=()=>{safeHideQ=sq.checked;store.set('safeHideQ',safeHideQ);route()};
   document.querySelectorAll('[data-spot]').forEach(el=>el.onclick=()=>{propStat=el.dataset.spot; store.set('propStat',propStat); location.hash=el.dataset.href});
+  document.querySelectorAll('#spotSeg button').forEach(b=>b.onclick=()=>{spotStat=b.dataset.s; store.set('spotStat',spotStat); route()});
   const sa=$('#spotsAll'); if(sa) sa.onclick=()=>{spotsAll=!spotsAll; route()};
   document.querySelectorAll('[data-safe]').forEach(el=>el.onclick=()=>{const [st,l]=el.dataset.safe.split(':'); const pid=el.dataset.href.split('/')[2];
     propStat=st; store.set('propStat',st); propLines[pid+':'+st]=+l; store.set('propLines',propLines); location.hash=el.dataset.href});

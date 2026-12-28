@@ -10,10 +10,11 @@
 (function (root) {
   'use strict';
   const Model = root.Model || (typeof require !== 'undefined' ? require('./model.js') : null);
-  const STATS = ['PTS', 'REB', 'AST', 'FG3M', 'PRA'];
-  const NAME = { PTS: 'points', REB: 'rebounds', AST: 'assists', FG3M: 'threes', PRA: 'pts+reb+ast', STL: 'steals', BLK: 'blocks' };
+  const COMBOS = ['PRA', 'PR', 'PA', 'RA'];
+  const STATS = ['PTS', 'REB', 'AST', 'FG3M', ...COMBOS];
+  const NAME = { PTS: 'points', REB: 'rebounds', AST: 'assists', FG3M: 'threes', PRA: 'pts+reb+ast', PR: 'pts+reb', PA: 'pts+ast', RA: 'reb+ast', STL: 'steals', BLK: 'blocks' };
   const SHORT = { FG3M: '3PM' };
-  const FLOOR = { PTS: 8, REB: 4, AST: 3, FG3M: 1.2, PRA: 14 }; // skip tiny averages where % swings mean nothing
+  const FLOOR = { PTS: 8, REB: 4, AST: 3, FG3M: 1.2, PRA: 14, PR: 12, PA: 11, RA: 6 }; // skip tiny averages where % swings mean nothing
   const GOOD = 0.06, STRONG = 0.12, DRIVER = 0.02;
   const MIN_TRUST = 0.75; // recent minutes swings partly fade (backtest)
   const GRP = { G: 'guards', F: 'forwards', C: 'centres' };
@@ -147,6 +148,6 @@
     add(s.factors.mates - 1, matesOf(s).join(' and ') + ' out');
     return out.sort((a, b) => b[0] - a[0]).map((x) => x[1]);
   }
-  const Insights = { STATS, NAME, SHORT, FLOOR, GOOD, STRONG, spot, read, allowed, shotFit };
+  const Insights = { STATS, COMBOS, NAME, SHORT, FLOOR, GOOD, STRONG, spot, read, allowed, shotFit };
   if (typeof module !== 'undefined' && module.exports) module.exports = Insights; else root.Insights = Insights;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
