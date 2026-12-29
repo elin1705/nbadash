@@ -26,3 +26,18 @@ test('teammates who have not played with him this season are ignored', () => {
   const g = games(30, (i) => (i >= 15 ? { season: 'previous', pts: 10 } : {}));
   near(I.spot({ games: g, stat: 'PTS', mates: [{ name: 'A', games: g.slice(15) }] }).factors.mates, 1);
 });
+
+test('games a teammate missed: only while on the same team', () => {
+  const g = (gid, date, opp, season = 'current') => ({ gid, date, opp, season });
+  // our player is on AAA all year; the mate joins from BBB in a trade, then gets hurt
+  const mine = [g('1', '2026-11-01', 'CCC'), g('2', '2026-11-03', 'BBB'), g('3', '2026-11-05', 'CCC'), g('4', '2026-11-07', 'DDD'), g('5', '2026-11-09', 'CCC')];
+  const mate = [g('2', '2026-11-03', 'AAA'), g('3', '2026-11-05', 'CCC'), g('5', '2026-11-09', 'CCC')];
+  const others = [g('1', '2026-11-01', 'AAA'), g('3', '2026-11-05', 'AAA'), g('4', '2026-11-07', 'AAA'), g('5', '2026-11-09', 'AAA')];
+  const sides = I.gameSides([...mine, ...mate, ...others]);
+  assert.equal(I.teamIn(mate[0], sides), 'BBB');
+  assert.deepEqual(I.gamesMissedBy(mine, mate, sides, 'AAA').map((x) => x.gid), ['4']);
+  // still out: no later game, but he is on the team now
+  assert.deepEqual(I.gamesMissedBy(mine, mate.slice(0, 2), sides, 'AAA').map((x) => x.gid), ['4', '5']);
+  // traded away afterwards: later games are not absences
+  assert.deepEqual(I.gamesMissedBy(mine, mate.slice(0, 2), sides, 'EEE').map((x) => x.gid), []);
+});

@@ -566,10 +566,48 @@ function defaultLine(p,st){
   const g=gameRows(p.id).slice(0,15); if(!g.length) return 0.5;
   const v=g.reduce((a,x)=>a+STATS[st].f(x),0)/g.length; return Math.max(0.5,Math.floor(v)+.5);
 }
+// ---- game filter: only games certain teammates missed, and/or only certain opponents
+S.gf={};
+const gfOf=pid=>S.gf[pid]=S.gf[pid]||{mates:[],opps:[]};
+function sides(){
+  if(!S.sides){const c=S.logs?.cols||[], gi=c.indexOf('gid'), oi=c.indexOf('opp'), rows=[];
+    ['current','previous'].forEach(s=>Object.values(S.logs?.[s]||{}).forEach(a=>a.forEach(r=>rows.push({gid:r[gi],opp:r[oi]}))));
+    S.sides=Insights.gameSides(rows)}
+  return S.sides;
+}
+S.missCache={};
+function missedBy(p,mid){
+  const k=p.id+':'+mid; if(S.missCache[k]) return S.missCache[k];
+  return S.missCache[k]=new Set(Insights.gamesMissedBy(allGames(p.id),allGames(mid),sides(),S.byId[mid]?.team).map(g=>g.gid));
+}
+function filterGames(p,games){
+  const f=gfOf(p.id);
+  return games.filter(g=>(!f.opps.length||f.opps.includes(g.opp))&&f.mates.every(m=>missedBy(p,m).has(g.gid)));
+}
+function filterBar(p,oppT){
+  const f=gfOf(p.id);
+  const mates=S.players.filter(x=>x.teamId===p.teamId&&x.id!==p.id&&(x.season?.MIN||0)>=10).sort((a,b)=>(b.season?.MIN||0)-(a.season?.MIN||0));
+  const n={}; allGames(p.id).forEach(g=>n[g.opp]=(n[g.opp]||0)+1);
+  const plural=k=>k+(k===1?' game':' games');
+  const outNow=mates.filter(x=>isOut(x.id)&&missedBy(p,x.id).size&&!f.mates.includes(x.id));
+  return `<div class="row" style="gap:8px;margin:10px 0"><span class="t2" style="font-size:12.5px">Only games</span>
+    <select id="gfMate" aria-label="Without teammate"><option value="">without teammate…</option>${mates.filter(x=>!f.mates.includes(x.id)).map(x=>{const c=missedBy(p,x.id).size; return `<option value="${x.id}" ${c?'':'disabled'}>${esc(x.name)} (${c?plural(c):'none missed'})</option>`}).join('')}</select>
+    <select id="gfOpp" aria-label="Against team"><option value="">against team…</option>${Object.keys(n).sort().filter(t=>!f.opps.includes(t)).map(t=>`<option value="${t}">${t} (${plural(n[t])})</option>`).join('')}</select>
+    ${oppT&&n[oppT.abbr]&&!f.opps.includes(oppT.abbr)?`<button class="pill" data-gfopp="${oppT.abbr}">+ vs ${esc(oppT.abbr)}</button>`:''}${outNow.slice(0,3).map(x=>`<button class="pill" data-gfmate="${x.id}">+ without ${esc(x.name)} ${injBadge(x.id)}</button>`).join('')}
+    ${f.mates.map(m=>`<button class="pill on" data-gfmate="${m}" title="Remove">without ${esc(S.byId[m]?.name)} ✕</button>`).join('')}${f.opps.map(t=>`<button class="pill on" data-gfopp="${t}" title="Remove">vs ${esc(t)} ✕</button>`).join('')}
+    ${f.mates.length||f.opps.length?'<button class="pill" id="gfClear">Clear</button>':''}</div>`;
+}
+function filterSummary(p,all,sub,st){
+  const av=(a,fn)=>a.reduce((x,g)=>x+fn(g),0)/a.length, val=STATS[st].f, ids=new Set(sub.map(g=>g.gid)), rest=all.filter(g=>!ids.has(g.gid));
+  if(!sub.length) return `<div class="verdict">No games in the last two seasons match all of these filters. Try removing one.</div>`;
+  const f=gfOf(p.id), many=f.mates.length>1?' Every teammate picked was missing in these games.':'';
+  return `<div class="verdict">${sub.length} of ${all.length} games match: <b>${fmt(av(sub,val))}</b> ${esc(STATS[st].label.toLowerCase())} in ${fmt(av(sub,g=>g.min))} min${rest.length?`, against ${fmt(av(rest,val))} in ${fmt(av(rest,g=>g.min))} min in his other games`:''}.${many}${sub.length<10?` <span class="t2" style="font-weight:400">Small sample, so treat it as a hint.</span>`:''}</div>`;
+}
 function propTool(p,oppT){
   const st=propStat;
-  const games=allGames(p.id);
-  const cur=gameRows(p.id), prev=gameRows(p.id,'previous');
+  const every=allGames(p.id), gf=gfOf(p.id), on=!!(gf.mates.length||gf.opps.length);
+  const games=on?filterGames(p,every):every;
+  const cur=games.filter(g=>g.season==='current'), prev=games.filter(g=>g.season==='previous');
   const lineKey=p.id+':'+st;
   const line=propLines[lineKey]??defaultLine(p,st);
   const val=g=>STATS[st].f(g);
@@ -578,11 +616,12 @@ function propTool(p,oppT){
   // games without the selected teammates
   const sel=getMateSel(p); const mates=matesOutFor(p,sel);
   let withoutGames=null;
-  if(mates.length){
+  if(mates.length&&!on){
     withoutGames=games;
     mates.forEach(m=>{const w=Model.withoutSplit(games,m.games,st); withoutGames=w?withoutGames.filter(g=>w.games.some(x=>x.gid===g.gid)):[]});
   }
-  const blocks=[['L5',rate(cur.slice(0,5))],['L10',rate(cur.slice(0,10))],['L20',rate(games.slice(0,20))],['Season',rate(cur)],['Last season',rate(prev)],
+  const blocks=on?[['Matching',rate(games)],...(games.length>5?[['Last 5',rate(games.slice(0,5))]]:[]),...(games.length>10?[['Last 10',rate(games.slice(0,10))]]:[]),['This season',rate(cur)],['Last season',rate(prev)],['Home',rate(games.filter(g=>g.home))],['Away',rate(games.filter(g=>!g.home))]]
+    :[['L5',rate(cur.slice(0,5))],['L10',rate(cur.slice(0,10))],['L20',rate(games.slice(0,20))],['Season',rate(cur)],['Last season',rate(prev)],
     ['Home',rate(cur.filter(g=>g.home))],['Away',rate(cur.filter(g=>!g.home))],[oppT?`vs ${oppT.abbr}`:'vs opp',rate(vsOpp)]];
   if(withoutGames) blocks.push([`Without ${mates.map(m=>m.name.split(' ').slice(-1)[0]).join(' + ')}`,rate(withoutGames)]);
   const hb=([k,r])=>`<div class="stat"><div class="k" title="${esc(k)}" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(k)}</div><div class="v">${r?Math.round(r.r*100)+'%':'–'}</div><div class="d muted">${r?`${r.h}/${r.n} over`:'no games'}</div></div>`;
@@ -594,10 +633,12 @@ function propTool(p,oppT){
       <label class="t2">Line <input type="number" id="propLine" step="0.5" value="${line}" style="width:80px"></label>
       <div class="seg" id="propN">${[10,20,40].map(n=>`<button data-n="${n}" class="${n===propN?'on':''}">L${n}</button>`).join('')}</div>
     </div></div>
-    <div class="hit">${blocks.map(hb).join('')}</div>
-    ${barChart(shown,val,line,oppT)}
+    ${filterBar(p,oppT)}${on?filterSummary(p,every,games,st):''}
+    ${on&&!games.length?'':`<div class="hit">${blocks.map(hb).join('')}</div>
+    ${barChart(shown,val,line,oppT)}`}
     <div class="legend"><span><i style="background:var(--good)"></i>✓ Over line</span><span><i style="background:var(--bad)"></i>✗ Under line</span><span><i style="background:var(--text-2);height:2px"></i>Line ${line}</span><span class="muted">Darker outline = vs ${oppT?esc(oppT.abbr):'opponent'} · striped = last season</span></div></div>
-    ${pricingPanel(p,oppT,st,line,games,mates)}`;
+    ${on?'<p class="note">The filter only changes the Prop checker. "Price it" still uses all his games, because the model needs a bigger sample.</p>':''}
+    ${pricingPanel(p,oppT,st,line,every,mates)}`;
 }
 
 function pricingPanel(p,oppT,st,line,games,mates){
@@ -1062,6 +1103,12 @@ function bind(r){
   document.querySelectorAll('#dvpSpan button').forEach(b=>b.onclick=()=>{dvpSpan=b.dataset.sp;store.set('dvpSpan',dvpSpan);route()});
   document.querySelectorAll('#zoneSpan button').forEach(b=>b.onclick=()=>{zoneSpan=b.dataset.z;store.set('zoneSpan',zoneSpan);route()});
   document.querySelectorAll('#propN button').forEach(b=>b.onclick=()=>{propN=+b.dataset.n;store.set('propN',propN);route()});
+  const gfToggle=(k,v)=>{const pid=location.hash.split('/')[2], a=gfOf(pid)[k], i=a.indexOf(v); i<0?a.push(v):a.splice(i,1); const y=scrollY; route(); scrollTo(0,y)};
+  const gm=$('#gfMate'); if(gm) gm.onchange=()=>gm.value&&gfToggle('mates',+gm.value);
+  const go=$('#gfOpp'); if(go) go.onchange=()=>go.value&&gfToggle('opps',go.value);
+  document.querySelectorAll('[data-gfmate]').forEach(b=>b.onclick=()=>gfToggle('mates',+b.dataset.gfmate));
+  document.querySelectorAll('[data-gfopp]').forEach(b=>b.onclick=()=>gfToggle('opps',b.dataset.gfopp));
+  const gc=$('#gfClear'); if(gc) gc.onclick=()=>{S.gf[location.hash.split('/')[2]]=null; const y=scrollY; route(); scrollTo(0,y)};
   const ps=$('#propStat'); if(ps) ps.onchange=()=>{propStat=ps.value;store.set('propStat',propStat);route()};
   const pl=$('#propLine'); if(pl) pl.onchange=()=>{const parts=location.hash.split('/'); propLines[parts[2]+':'+propStat]=parseFloat(pl.value); store.set('propLines',propLines); route()};
   const saveOdds=()=>{const parts=location.hash.split('/'); const p=S.byId[parts[2]]; if(!p) return;

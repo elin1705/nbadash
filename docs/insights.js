@@ -148,6 +148,33 @@
     add(s.factors.mates - 1, matesOf(s).join(' and ') + ' out');
     return out.sort((a, b) => b[0] - a[0]).map((x) => x[1]);
   }
-  const Insights = { STATS, COMBOS, NAME, SHORT, FLOOR, GOOD, STRONG, spot, read, allowed, shotFit };
+  /** Which team each logged game was played for: the opponent of whoever was on the other side. Returns gid -> [abbr, abbr]. */
+  function gameSides(allLogs) {
+    const by = {};
+    for (const g of allLogs) { const s = (by[g.gid] = by[g.gid] || []); if (!s.includes(g.opp)) s.push(g.opp); }
+    return by;
+  }
+  const teamIn = (g, sides) => (sides[g.gid] || []).find((t) => t !== g.opp) || null;
+  /**
+   * His games that a teammate missed. Only counts games when the teammate was on the same team at the time,
+   * so games before a trade (or for a former club) are not mistaken for absences.
+   * mateTeamNow: the teammate's current team, used when he has no later (or no) games this season.
+   */
+  function gamesMissedBy(games, mateGames, sides, mateTeamNow) {
+    const played = new Set(mateGames.map((g) => g.gid));
+    return games.filter((g) => {
+      if (played.has(g.gid)) return false;
+      const team = teamIn(g, sides); if (!team) return false;
+      let prev = null, next = null; // his closest games either side, same season
+      for (const m of mateGames) {
+        if (m.season !== g.season) continue;
+        if (m.date < g.date) { if (!prev || m.date > prev.date) prev = m; } else if (!next || m.date < next.date) next = m;
+      }
+      const a = prev && teamIn(prev, sides), b = next ? teamIn(next, sides) : g.season === 'current' ? mateTeamNow : a;
+      return b === team && (!prev || a === team);
+    });
+  }
+
+  const Insights = { gameSides, teamIn, gamesMissedBy, STATS, COMBOS, NAME, SHORT, FLOOR, GOOD, STRONG, spot, read, allowed, shotFit };
   if (typeof module !== 'undefined' && module.exports) module.exports = Insights; else root.Insights = Insights;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
