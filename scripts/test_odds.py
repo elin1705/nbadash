@@ -68,7 +68,7 @@ def all_strings(x):
 
 def main():
     key = get_key()
-    known = {s for s in all_strings(get("/sports", key, sport="NBA", markets="true").json()) if s.startswith("player_")}
+    known = {s for s in all_strings(get("/sports", key, sport="NBA", markets="true").json()) if s.startswith("player_") and s != "player_props"}
     wanted = [m + suffix for _, m in STATS for suffix in ("", "_milestones")]
     ask = [m for m in wanted if m in known]
     if not ask:
@@ -108,7 +108,7 @@ def main():
             a, c = len(both[(b, m)]), len(players[(b, m + "_milestones")])
             cells.append(("-" if not a and not c else f"{a} / {c}").rjust(12))
         print("  " + label.ljust(6) + "".join(cells))
-    missing = [b for b in BOOKS if not any(k[0] == b for k in players)]
+    missing = [b for b in BOOKS if not any(names for k, names in players.items() if k[0] == b)]
     print("\n" + (f"NO player props from: {', '.join(missing)}" if missing else "All five bookies have NBA player props."))
     print("Last updated (their clock): " + ", ".join(f"{b} {updated[b]}" for b in BOOKS if updated.get(b)))
     extra = sorted(known - set(wanted))
