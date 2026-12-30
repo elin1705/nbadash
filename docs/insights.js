@@ -73,6 +73,17 @@
     return Math.sign(best.c) === Math.sign(eff) ? { eff, ...best } : { eff, z: null };
   }
 
+  const TYPES = { cs: 'Catch and shoot', pu: 'Pull-up', in10: 'Under 10 ft' };
+  const eFG = (x) => (x && x[1] ? (x[0] + 0.5 * x[2]) / x[1] : null); // x = [FGM, FGA, FG3M, FG3A, share, GP]
+  /** What a team allows on one shot type: eFG% and attempts per game, ranked (n = allows the most). */
+  function typeAllowed(shot, teamId, type, span) {
+    const T = shot && shot.teams, mine = T && T[teamId] && T[teamId][span] && T[teamId][span][type];
+    if (!mine || !mine[1]) return null;
+    const all = Object.values(T).map((t) => t[span] && t[span][type]).filter((x) => x && x[1]);
+    const vol = (x) => (x[5] ? x[1] / x[5] : 0), rank = (f) => all.filter((x) => f(x) < f(mine)).length + 1;
+    return { efg: eFG(mine), rank: rank(eFG), fga: vol(mine), fgaRank: rank(vol), n: all.length };
+  }
+
   /**
    * Everything worth pointing out about one player's next game.
    * ctx: {p, games, opp, teams, mates, oppFactorFor(stat), guards:[{name,poss,pts}], guardAvg, risks:[text]}
@@ -103,6 +114,12 @@
     if (opp) {
       const z = shotFit(p, opp, teams);
       if (z && z.z && Math.abs(z.eff) >= 0.015) put(z.eff, `Takes ${pc(z.share)} of his shots ${ZONES[z.z][0]}, where ${opp.abbr} allow ${pc(z.fg)} (${softness(z.rank, z.n)})`, { size: Math.abs(z.eff) });
+      const my = ctx.shot && ctx.shot.players && ctx.shot.players[p.id] && ctx.shot.players[p.id].season;
+      if (my) for (const k of ['cs', 'pu']) {
+        const m = my[k], a = typeAllowed(ctx.shot, opp.id, k, 'season'), b = typeAllowed(ctx.shot, opp.id, k, 'l10');
+        if (!m || m[1] < 40 || m[4] < 0.3 || !a || a.n < 20 || (a.rank > 8 && a.rank < a.n - 7)) continue;
+        put(a.rank > 8 ? 1 : -1, `${pc(m[4])} of his shots are ${k === 'cs' ? 'catch and shoot' : 'pull-ups'}, where ${opp.abbr} allow ${pc(a.efg)} eFG (${softness(a.rank, a.n)}${b ? `; last 10: ${softness(b.rank, b.n)}` : ''})`, { size: 0.02 });
+      }
       const g = (ctx.guards || [])[0];
       if (g && g.poss >= 75 && ctx.guardAvg) {
         const d = (g.pts / g.poss * 100) / ctx.guardAvg - 1;
@@ -175,6 +192,6 @@
     });
   }
 
-  const Insights = { gameSides, teamIn, gamesMissedBy, STATS, COMBOS, NAME, SHORT, FLOOR, GOOD, STRONG, spot, read, allowed, shotFit };
+  const Insights = { TYPES, eFG, typeAllowed, gameSides, teamIn, gamesMissedBy, STATS, COMBOS, NAME, SHORT, FLOOR, GOOD, STRONG, spot, read, allowed, shotFit };
   if (typeof module !== 'undefined' && module.exports) module.exports = Insights; else root.Insights = Insights;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

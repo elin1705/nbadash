@@ -217,9 +217,9 @@ async function getJSON(name){
   try{const r=await fetch('data/'+name+'?v='+Date.now()); if(!r.ok) return null; return await r.json()}catch(e){return null}
 }
 async function load(){
-  const [meta,players,teams,logs,sched,matchups,inj,calib,oppBt,hlBt]=await Promise.all(
-    ['meta.json','players.json','teams.json','gamelogs.json','schedule.json','matchups.json','injuries.json','calibration.json','opp_backtest.json','highlight_backtest.json'].map(getJSON));
-  S.oppBt=oppBt; S.hlBt=hlBt;
+  const [meta,players,teams,logs,sched,matchups,inj,calib,oppBt,hlBt,shot]=await Promise.all(
+    ['meta.json','players.json','teams.json','gamelogs.json','schedule.json','matchups.json','injuries.json','calibration.json','opp_backtest.json','highlight_backtest.json','shottypes.json'].map(getJSON));
+  S.oppBt=oppBt; S.hlBt=hlBt; S.shot=shot;
   S.meta=meta; S.players=players||[]; S.teams=teams||[]; S.logs=logs; S.sched=sched||[]; S.matchups=matchups; S.calib=calib;
   setInjuries(inj?.list||[], inj?.updated, 'saved');
   loadLiveInjuries();
@@ -398,7 +398,7 @@ function guardsFor(p,oppT){
 }
 function readFor(p,oppT,mates,full,g){
   const games=allGames(p.id);
-  return Insights.read({p,games,opp:oppT,teams:S.teams,mates,oppFactorFor:st=>oppFactorFor(p,oppT,st,games).factor,risks:gameRisks(p,g),...(full?guardsFor(p,oppT):{})});
+  return Insights.read({p,games,opp:oppT,teams:S.teams,mates,shot:S.shot,oppFactorFor:st=>oppFactorFor(p,oppT,st,games).factor,risks:gameRisks(p,g),...(full?guardsFor(p,oppT):{})});
 }
 const statName=s=>s==='FG3M'?'3PM':s;
 const liftTxt=x=>`${x>0?'+':'−'}${Math.abs(x*100).toFixed(0)}%`;
@@ -552,6 +552,7 @@ function viewPlayer(pid,oppArg){
   // opps + zones
   html+=`<div class="grid g2" style="margin-top:14px">${oppPanel(p)}${matchupDvp(p,oppT)}</div>`;
   html+=`<div class="card" style="margin-top:14px">${zonesPanel(p,oppT)}</div>`;
+  html+=shotTypePanel(p,oppT);
   html+=`<div class="grid g2" style="margin-top:14px">${defenderPanel(p,oppT)}${h2hPanel(p,oppT)}</div>`;
   return html;
 }
@@ -814,6 +815,25 @@ function court(zdata, mode, title){
   return s+'</svg>';
 }
 let zoneSpan=store.get('zoneSpan','season');
+const spanSeg=()=>`<div class="seg spanseg"><button data-z="season" class="${zoneSpan==='season'?'on':''}">Season</button><button data-z="l10" class="${zoneSpan==='l10'?'on':''}">L10</button></div>`;
+const rankChip=(rank,n,what)=>{const lo=rank<=n/3, hi=rank>n*2/3; return `<span class="chip ${hi?'soft':lo?'tough':'mid'}" data-tip="${what}: rank ${rank} of ${n}<br>${n} = allows the most">${hi?'▲':lo?'▼':''}${rank}</span>`};
+const NO_SHOT='<div class="empty">Shot type data arrives with your next data update.</div>';
+function shotTypePanel(p,oppT){
+  const head=`<div class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Shot types</h2>${spanSeg()}</div>`;
+  if(!S.shot) return head+NO_SHOT+'</div>';
+  const mine=S.shot.players?.[p.id]?.[zoneSpan];
+  if(!mine) return head+'<div class="empty">No tracked shots for this player yet.</div></div>';
+  const rows=Object.entries(Insights.TYPES).map(([k,l])=>{
+    const m=mine[k], g=m?.[5]||1, a=oppT?Insights.typeAllowed(S.shot,oppT.id,k,zoneSpan):null;
+    return `<tr><td class="l" style="font-family:Inter">${l}</td><td>${m?pct(m[4],0):'–'}</td><td>${m?fmt(m[1]/g):'–'}</td><td>${m?fmt(m[3]/g):'–'}</td><td>${m?fmt((2*m[0]+m[2])/g):'–'}</td><td>${pct(Insights.eFG(m))}</td>${oppT?`<td>${a?pct(a.efg)+' '+rankChip(a.rank,a.n,'eFG% allowed'):'–'}</td><td>${a?fmt(a.fga)+' '+rankChip(a.fgaRank,a.n,'Attempts allowed'):'–'}</td>`:''}</tr>`}).join('');
+  return head+`<div class="tw"><table><thead><tr><th class="l">Type</th><th>Share of shots</th><th>FGA</th><th>3PA</th><th>PTS</th><th>eFG%</th>${oppT?`<th>${esc(oppT.abbr)} allows eFG%</th><th>${esc(oppT.abbr)} allows FGA</th>`:''}</tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="note">Catch and shoot = a jumper from 10+ feet with no dribbles, within 2 seconds of the catch. Pull-up = from 10+ feet after a dribble. Per game. Rank 30 = allows the most (good for him). eFG% counts threes as worth 1.5 twos.</p></div>`;
+}
+function teamShotTypes(t){
+  const cell=(k,sp)=>{const a=Insights.typeAllowed(S.shot,t.id,k,sp); return a?`<td>${pct(a.efg)} ${rankChip(a.rank,a.n,'eFG% allowed')}</td><td>${fmt(a.fga)} ${rankChip(a.fgaRank,a.n,'Attempts allowed')}</td>`:'<td>–</td><td>–</td>'};
+  return `<div class="card" style="margin-bottom:14px"><h2>Shot types allowed</h2>${S.shot?`<div class="tw"><table><thead><tr><th class="l">Type</th><th>eFG% season</th><th>FGA season</th><th>eFG% L10</th><th>FGA L10</th></tr></thead><tbody>
+  ${Object.entries(Insights.TYPES).map(([k,l])=>`<tr><td class="l" style="font-family:Inter">${l}</td>${cell(k,'season')}${cell(k,'l10')}</tr>`).join('')}</tbody></table></div><p class="note">Rank 30 = allows the most. Shooting % allowed swings a lot over 10 games, so lean on the season number.</p>`:NO_SHOT}</div>`;
+}
 function zonesPanel(p,oppT){
   const pz=p.zones?.[zoneSpan]||p.zones?.season;
   const oz=oppT?.zones?.[zoneSpan]?.allowed||oppT?.zones?.season?.allowed;
@@ -900,6 +920,7 @@ function teamDetail(t){
    <div><div class="t2" style="text-align:center;font-weight:600;margin-bottom:6px">Own shooting</div>${own?court(own,'off','Own'):'<div class="empty">–</div>'}</div></div></div>
   <div class="card" style="margin-bottom:14px"><h2>Defence vs position</h2><div class="tw"><table><thead><tr><th class="l">Allowed / game</th>${['G','F','C'].map(g=>`<th>${g} season</th><th>${g} L10</th>`).join('')}</tr></thead><tbody>
   ${['PTS','REB','AST','FG3M','PRA'].map(s=>`<tr><td class="l" style="font-family:Inter">${s==='FG3M'?'3PM':s}</td>${['G','F','C'].map(g=>{const a=dvpFor(t.id,g,s),b=dvpFor(t.id,g,s,'l10');return `<td>${fmt(a?.val)} ${chip(a)}</td><td>${fmt(b?.val)} ${chip(b)}</td>`}).join('')}</tr>`).join('')}</tbody></table></div></div>
+  ${teamShotTypes(t)}
   <div class="card"><h2>Roster</h2><div class="tw"><table><thead><tr><th class="l">Player</th><th>Pos</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>3PM</th><th>Reb ch.</th><th>Pot. ast</th></tr></thead><tbody>
   ${roster.map(p=>`<tr class="click" data-href="#/player/${p.id}"><td class="name">${esc(p.name)} ${injBadge(p.id)}</td><td>${esc(p.pos||'')}</td><td>${fmt(p.season?.MIN)}</td><td>${fmt(p.season?.PTS)}</td><td>${fmt(p.season?.REB)}</td><td>${fmt(p.season?.AST)}</td><td>${fmt(p.season?.FG3M)}</td><td>${fmt(p.track?.season?.REB_CHANCES)}</td><td>${fmt(p.track?.season?.POTENTIAL_AST)}</td></tr>`).join('')}</tbody></table></div></div>`;
 }
@@ -1101,7 +1122,7 @@ function bind(r){
   document.querySelectorAll('th[data-tsort]').forEach(th=>th.onclick=()=>{const k=th.dataset.tsort; teamSort={k,d:teamSort.k===k?-teamSort.d:-1}; store.set('teamSort',teamSort); route()});
   document.querySelectorAll('#dvpGrp button').forEach(b=>b.onclick=()=>{dvpGrp=b.dataset.g;store.set('dvpGrp',dvpGrp);route()});
   document.querySelectorAll('#dvpSpan button').forEach(b=>b.onclick=()=>{dvpSpan=b.dataset.sp;store.set('dvpSpan',dvpSpan);route()});
-  document.querySelectorAll('#zoneSpan button').forEach(b=>b.onclick=()=>{zoneSpan=b.dataset.z;store.set('zoneSpan',zoneSpan);route()});
+  document.querySelectorAll('#zoneSpan button,.spanseg button').forEach(b=>b.onclick=()=>{const y=scrollY;zoneSpan=b.dataset.z;store.set('zoneSpan',zoneSpan);route();scrollTo(0,y)});
   document.querySelectorAll('#propN button').forEach(b=>b.onclick=()=>{propN=+b.dataset.n;store.set('propN',propN);route()});
   const gfToggle=(k,v)=>{const pid=location.hash.split('/')[2], a=gfOf(pid)[k], i=a.indexOf(v); i<0?a.push(v):a.splice(i,1); const y=scrollY; route(); scrollTo(0,y)};
   const gm=$('#gfMate'); if(gm) gm.onchange=()=>gm.value&&gfToggle('mates',+gm.value);

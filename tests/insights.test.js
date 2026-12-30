@@ -41,3 +41,12 @@ test('games a teammate missed: only while on the same team', () => {
   // traded away afterwards: later games are not absences
   assert.deepEqual(I.gamesMissedBy(mine, mate.slice(0, 2), sides, 'EEE').map((x) => x.gid), []);
 });
+
+test('shot types: eFG% and ranks of what a team allows', () => {
+  const teams = {}; for (let i = 1; i <= 30; i++) teams[i] = { season: { cs: [300 + i, 800 + i * 40, 280, 700, 0.3, 30] } };
+  near(I.eFG([4, 10, 2, 5]), 0.5);
+  const soft = I.typeAllowed({ teams }, 1, 'cs', 'season'); // same makes on fewest attempts
+  assert.equal(soft.rank, 30); assert.equal(soft.fgaRank, 1); assert.equal(soft.n, 30);
+  assert.equal(I.typeAllowed({ teams }, 1, 'cs', 'l10'), null);
+  assert.equal(I.typeAllowed(null, 1, 'cs', 'season'), null);
+});

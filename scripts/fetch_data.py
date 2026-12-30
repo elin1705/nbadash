@@ -19,6 +19,8 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 from nba_api.stats.endpoints import (
+    leaguedashoppptshot,
+    leaguedashplayerptshot,
     leaguedashplayershotlocations,
     leaguedashplayerstats,
     leaguedashptstats,
@@ -201,6 +203,34 @@ def get_player_zones(season):
                  season=season, distance_range="By Zone", per_mode_detailed="PerGame", last_n_games=n)
         for r in zone_rows(d):
             out.setdefault(r["PLAYER_ID"], {})[label] = r["zones"]
+    return out
+
+
+SHOT_TYPES = {"cs": "Catch and Shoot", "pu": "Pullups", "in10": "Less Than 10 ft"}
+
+
+@section("Shot types (catch and shoot, pull-up, close range)")
+def get_shot_types(season):
+    """Totals by shot type: what each player takes, and what each defence allows.
+    Each entry is [FGM, FGA, FG3M, FG3A, share of all shots, games]."""
+    out = {"season": season, "players": {}, "teams": {}}
+    for label, n in (("season", 0), ("l10", 10)):
+        for who, cls, key in (("players", leaguedashplayerptshot.LeagueDashPlayerPtShot, "PLAYER_ID"),
+                              ("teams", leaguedashoppptshot.LeagueDashOppPtShot, "TEAM_ID")):
+            attempts = {}
+            for code, name in SHOT_TYPES.items():
+                d = call(cls, f"shot types {who} {name} {label}", season=season, per_mode_simple="Totals",
+                         general_range_nullable=name, last_n_games_nullable=n)
+                rs = rows(d)
+                attempts[code] = sum(r["FGA"] or 0 for r in rs)
+                for r in rs:
+                    if not r["FGA"]:
+                        continue
+                    out[who].setdefault(r[key], {}).setdefault(label, {})[code] = [
+                        r["FGM"], r["FGA"], r["FG3M"], r["FG3A"], round(r["FGA_FREQUENCY"] or 0, 3), r["GP"]]
+            # if NBA.com ever ignores the filter, every type comes back the same: don't save nonsense
+            if not all(attempts.values()) or len(set(attempts.values())) == 1:
+                raise RuntimeError(f"shot type filter not applied ({who} {label}: {attempts})")
     return out
 
 
@@ -547,6 +577,11 @@ def main():
         save("schedule.json", schedule)
     if injuries is not None:
         save("injuries.json", {"updated": now.isoformat(), "list": injuries})
+
+    # own file, only replaced when complete, so a failed pull keeps the last good numbers
+    shot_types = get_shot_types(season)
+    if shot_types:
+        save("shottypes.json", shot_types)
 
     # matchups last: slowest and the most optional
     team_ids = sorted(t for t in team_out if t)

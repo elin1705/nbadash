@@ -7,6 +7,7 @@ A free, self-updating NBA dashboard for player props.
 ## What's in it
 - **Today**: tonight's games (Melbourne time) and a player board ranked by matchup, with defence-vs-position ranks, L5/L10 trends and opportunity stats.
 - **Matchup highlights**: Today lists the best and toughest spots with reasons, and each player page sorts what's for and against him.
+- **Shot types**: catch and shoot, pull-up and close-range shooting for each player, and what each defence allows.
 - **Game filter**: on a player page, show only games certain teammates missed and/or games against certain teams.
 - **Players**: prop checker (enter a line and see hit rates for L5/L10/L20, season, home/away and vs the opponent), rebound and assist opportunities, shot zones vs the opponent's zone defence, defender matchups and head-to-head logs.
 - **Teams & DvP**: what every defence allows to guards, forwards and centres, plus zone defence and pace.
